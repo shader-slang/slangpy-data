@@ -116,11 +116,12 @@ def rec709_luminance_weights() -> np.ndarray:
     return weights / weights.sum()
 
 
-def write_luminance_chroma(name: str) -> None:
+def write_luminance_chroma(name: str, alpha: bool = False) -> None:
     """
     Write full-resolution Y, RY and BY float channels that encode RGB = pattern / 128 + 0.25.
 
     :param name: File name.
+    :param alpha: Also write an A channel holding the pattern.
     """
     width, height = SMALL
     rgb = [
@@ -140,6 +141,8 @@ def write_luminance_chroma(name: str) -> None:
         "RY": ((rgb[0] - y) / y).astype(np.float32),
         "BY": ((rgb[2] - y) / y).astype(np.float32),
     }
+    if alpha:
+        pixels["A"] = pattern(width, height, "A", np.float32)
     OpenEXR.File(header, pixels).write(str(DIRECTORY / name))
 
 
@@ -175,6 +178,7 @@ def main() -> None:
         OpenEXR.ZIP_COMPRESSION,
     )
     write_luminance_chroma("luminance-chroma.exr")
+    write_luminance_chroma("luminance-chroma-alpha.exr", alpha=True)
     write(
         "tiled-zip.exr",
         {c: np.float16 for c in "RGB"},
