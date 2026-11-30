@@ -100,6 +100,49 @@ def write_reference(name: str) -> None:
     )
 
 
+def rec709_luminance_weights() -> np.ndarray:
+    """
+    Luminance weights of the default (Rec. 709) chromaticities, like Imf::RgbaYca::computeYw.
+
+    :return: Weights of R, G and B.
+    """
+    primaries = np.array([[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]])
+    white = np.array([0.3127, 0.3290])
+    xyz = np.array([[x / y, 1.0, (1.0 - x - y) / y] for x, y in primaries]).T
+    white_xyz = np.array(
+        [white[0] / white[1], 1.0, (1.0 - white[0] - white[1]) / white[1]]
+    )
+    weights = np.linalg.solve(xyz, white_xyz)
+    return weights / weights.sum()
+
+
+def write_luminance_chroma(name: str) -> None:
+    """
+    Write full-resolution Y, RY and BY float channels that encode RGB = pattern / 128 + 0.25.
+
+    :param name: File name.
+    """
+    width, height = SMALL
+    rgb = [
+        pattern(width, height, c, np.float32).astype(np.float64) + 0.25 for c in "RGB"
+    ]
+    weights = rec709_luminance_weights()
+    y = weights[0] * rgb[0] + weights[1] * rgb[1] + weights[2] * rgb[2]
+    window = ((0, 0), (width - 1, height - 1))
+    header = {
+        "compression": OpenEXR.ZIP_COMPRESSION,
+        "dataWindow": window,
+        "displayWindow": window,
+        "type": OpenEXR.scanlineimage,
+    }
+    pixels = {
+        "Y": y.astype(np.float32),
+        "RY": ((rgb[0] - y) / y).astype(np.float32),
+        "BY": ((rgb[2] - y) / y).astype(np.float32),
+    }
+    OpenEXR.File(header, pixels).write(str(DIRECTORY / name))
+
+
 def main() -> None:
     half_rgba = {c: np.float16 for c in "RGBA"}
     lossless = {
@@ -131,6 +174,7 @@ def main() -> None:
         {"A": np.float16, "B": np.float32, "G": np.float32, "R": np.float32},
         OpenEXR.ZIP_COMPRESSION,
     )
+    write_luminance_chroma("luminance-chroma.exr")
     write(
         "tiled-zip.exr",
         {c: np.float16 for c in "RGB"},

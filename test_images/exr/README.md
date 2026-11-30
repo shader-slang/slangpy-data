@@ -17,6 +17,7 @@ pattern to check lossless files exactly.
 | `float-rgb.exr`, `uint-rgb.exr` | RGB float / uint, 123 x 75, ZIP |
 | `uint-y.exr` | Y uint, 123 x 75, ZIP |
 | `mixed-types.exr` | A half, B, G, R float, 123 x 75, ZIP |
+| `luminance-chroma.exr` | Full-resolution Y, RY, BY float encoding RGB = pattern + 0.25 (Rec. 709 weights), 123 x 75, ZIP |
 | `tiled-zip.exr` | RGB half, 16 x 16 tiles, data window origin (5, -3), ZIP |
 | `tiled-piz.exr` | RGBA half, 16 x 16 tiles, data window origin (5, -3), PIZ |
 | `large-scanline.exr` | RGB half, 1100 x 1001, ZIP: more than one decode task |
