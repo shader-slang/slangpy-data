@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+
+"""
+Generate the EXR fixtures in this directory. See README.md.
+
+Requires the OpenEXR Python package (``pip install openexr numpy``).
+"""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import OpenEXR
+
+DIRECTORY = Path(__file__).parent
+
+# Pattern index per channel, shared with tests/sgl/core/test_bitmap.cpp.
+CHANNEL_INDEX = {"R": 0, "G": 1, "B": 2, "A": 3, "Y": 0}
+
+SMALL = (123, 75)
+# Larger than one decode task (about 1M pixels): 63 chunks of 16 scanlines (59 per task), or 72 tiles of
+# 128 x 128 (64 per task), with partial chunks and tiles at the edges.
+LARGE = (1100, 1001)
+
+
+def pattern(width: int, height: int, channel: str, dtype: Any) -> np.ndarray:
+    """
+    Deterministic pattern with a 9-bit value per pixel. Each row is a ramp with a hashed shift, so rows and chunks
+    differ while the data still compresses well. Values are exact in half, float and uint.
+
+    :param width: Image width.
+    :param height: Image height.
+    :param channel: Channel name.
+    :param dtype: numpy dtype of the channel (float16, float32 or uint32).
+    :return: Array of shape (height, width).
+    """
+    x = np.arange(width, dtype=np.uint32)[None, :]
+    y = np.arange(height, dtype=np.uint32)[:, None]
+    row_hash = (y * np.uint32(2654435761)) >> np.uint32(23)
+    v = (x + row_hash + np.uint32(CHANNEL_INDEX[channel] * 31)) & np.uint32(511)
+    if dtype == np.uint32:
+        return v * np.uint32(65537)
+    return (v.astype(np.float32) / 128.0).astype(dtype)
+
+
+def write(
+    name: str,
+    channels: dict[str, Any],
+    compression: Any,
+    size: tuple[int, int] = SMALL,
+    origin: tuple[int, int] = (0, 0),
+    tile_size: int = 0,
+) -> None:
+    """
+    Write a single-part EXR fixture.
+
+    :param name: File name.
+    :param channels: Channel name to numpy dtype.
+    :param compression: OpenEXR compression.
+    :param size: Data window size.
+    :param origin: Data window origin.
+    :param tile_size: Tile size, or 0 for scanline images.
+    """
+    width, height = size
+    window = (origin, (origin[0] + width - 1, origin[1] + height - 1))
+    header: dict[str, Any] = {
+        "compression": compression,
+        "dataWindow": window,
+        "displayWindow": window,
+        "type": OpenEXR.scanlineimage,
+    }
+    if tile_size:
+        tiles = OpenEXR.TileDescription()
+        tiles.xSize = tile_size
+        tiles.ySize = tile_size
+        tiles.mode = OpenEXR.ONE_LEVEL
+        header["type"] = OpenEXR.tiledimage
+        header["tiles"] = tiles
+    pixels = {c: pattern(width, height, c, dtype) for c, dtype in channels.items()}
+    OpenEXR.File(header, pixels).write(str(DIRECTORY / name))
+
+
+def write_reference(name: str) -> None:
+    """
+    Decode a lossy fixture with OpenEXR and store the result losslessly, as ``<name>-ref.exr``.
+
+    :param name: File name of the lossy fixture.
+    """
+    with OpenEXR.File(str(DIRECTORY / name)) as file:
+        window = file.header()["dataWindow"]
+        header = {
+            "compression": OpenEXR.ZIP_COMPRESSION,
+            "dataWindow": window,
+            "displayWindow": window,
+            "type": OpenEXR.scanlineimage,
+        }
+        pixels = {c: ch.pixels for c, ch in file.channels().items()}
+    OpenEXR.File(header, pixels).write(
+        str(DIRECTORY / name.replace(".exr", "-ref.exr"))
+    )
+
+
+def main() -> None:
+    half_rgba = {c: np.float16 for c in "RGBA"}
+    lossless = {
+        "none": OpenEXR.NO_COMPRESSION,
+        "rle": OpenEXR.RLE_COMPRESSION,
+        "zips": OpenEXR.ZIPS_COMPRESSION,
+        "zip": OpenEXR.ZIP_COMPRESSION,
+        "piz": OpenEXR.PIZ_COMPRESSION,
+    }
+    lossy = {
+        "pxr24": OpenEXR.PXR24_COMPRESSION,
+        "b44": OpenEXR.B44_COMPRESSION,
+        "b44a": OpenEXR.B44A_COMPRESSION,
+        "dwaa": OpenEXR.DWAA_COMPRESSION,
+        "dwab": OpenEXR.DWAB_COMPRESSION,
+    }
+    for name, compression in lossless.items():
+        write(f"scanline-{name}.exr", half_rgba, compression, origin=(-13, 7))
+    for name, compression in lossy.items():
+        write(f"scanline-{name}.exr", half_rgba, compression, origin=(-13, 7))
+        write_reference(f"scanline-{name}.exr")
+
+    write("float-rgb.exr", {c: np.float32 for c in "RGB"}, OpenEXR.ZIP_COMPRESSION)
+    write("uint-rgb.exr", {c: np.uint32 for c in "RGB"}, OpenEXR.ZIP_COMPRESSION)
+    write("uint-y.exr", {"Y": np.uint32}, OpenEXR.ZIP_COMPRESSION)
+    # The first channel (A) is half, the others are converted to half when read.
+    write(
+        "mixed-types.exr",
+        {"A": np.float16, "B": np.float32, "G": np.float32, "R": np.float32},
+        OpenEXR.ZIP_COMPRESSION,
+    )
+    write(
+        "tiled-zip.exr",
+        {c: np.float16 for c in "RGB"},
+        OpenEXR.ZIP_COMPRESSION,
+        origin=(5, -3),
+        tile_size=16,
+    )
+    write(
+        "tiled-piz.exr",
+        {c: np.float16 for c in "RGBA"},
+        OpenEXR.PIZ_COMPRESSION,
+        origin=(5, -3),
+        tile_size=16,
+    )
+
+    write(
+        "large-scanline.exr",
+        {c: np.float16 for c in "RGB"},
+        OpenEXR.ZIP_COMPRESSION,
+        size=LARGE,
+    )
+    write(
+        "large-tiled.exr",
+        {c: np.float16 for c in "RGB"},
+        OpenEXR.ZIP_COMPRESSION,
+        size=LARGE,
+        origin=(-13, 7),
+        tile_size=128,
+    )
+
+
+if __name__ == "__main__":
+    main()
